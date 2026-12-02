@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <link rel="icon" type="image/png" href="./images/gladiusbot-icon-48.png">
+    <link rel="apple-touch-icon" href="./images/gladiusbot-icon-128.png">
+    <title>GladiusBot Messager — Purchase confirmed</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+</head>
+<body>
+<style>
+    :root {
+        --gld-bg: #14100a;
+        --gld-panel: #f4e4c1;
+        --gld-wood: #5c3a1c;
+        --gld-wood-dark: #2a1a0e;
+        --gld-gold: #ffcc66;
+        --gld-accent: #ba9700;
+        --gld-border: #876e3e;
+        --gld-text: #3d2a1a;
+        --gld-text-muted: #6b4f32;
+        --gld-success: #3d6b28;
+        --gld-font: Tahoma, "Segoe UI", Arial, sans-serif;
+        --gld-font-display: Georgia, "Times New Roman", serif;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+        font-family: var(--gld-font);
+        background:
+            radial-gradient(ellipse 70% 40% at 50% 0%, rgb(186 151 0 / 0.1), transparent 55%),
+            linear-gradient(180deg, #1a120a 0%, #0e0a06 100%);
+        min-height: 100vh;
+        color: var(--gld-text);
+        padding: 1.25rem 1rem 2.5rem;
+    }
+
+    .success-shell {
+        width: 100%;
+        max-width: 640px;
+        margin: 0 auto;
+    }
+
+    .success-top {
+        margin-bottom: 1rem;
+    }
+
+    .success-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.55rem 1.05rem;
+        font-size: 0.84rem;
+        font-weight: 600;
+        font-family: var(--gld-font-display);
+        color: #fff8cf;
+        text-decoration: none;
+        background: linear-gradient(180deg, #5c3a1c 0%, #3d2814 100%);
+        border: 1px solid rgb(255 204 102 / 0.4);
+        border-radius: 4px;
+        box-shadow: 0 4px 14px rgb(0 0 0 / 0.3);
+        transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    .success-back:hover {
+        border-color: var(--gld-gold);
+        box-shadow: 0 0 14px rgb(255 204 102 / 0.18);
+    }
+
+    .success-back i { color: var(--gld-gold); font-size: 0.78rem; }
+
+    .success-card {
+        background: linear-gradient(180deg, #f4e4bc 0%, #e8d4a8 100%);
+        border: 3px solid var(--gld-border);
+        border-radius: 8px;
+        box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+        overflow: hidden;
+    }
+
+    .success-header {
+        background: linear-gradient(180deg, #5c3d1e 0%, #3d2814 100%);
+        padding: 1.75rem 1.5rem;
+        text-align: center;
+        border-bottom: 3px solid #c9a227;
+    }
+
+    .success-header img {
+        width: 72px;
+        height: 72px;
+        margin-bottom: 0.75rem;
+        border-radius: 10px;
+        border: 2px solid #c9a227;
+    }
+
+    .success-header h1 {
+        font-family: var(--gld-font-display);
+        font-size: 1.45rem;
+        font-weight: normal;
+        color: #f4e4bc;
+        margin-bottom: 0.35rem;
+    }
+
+    .success-header p {
+        font-size: 0.92rem;
+        color: rgb(244 228 193 / 0.85);
+        line-height: 1.5;
+    }
+
+    .success-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        margin-top: 0.85rem;
+        padding: 0.35rem 0.85rem;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #d4f5c4;
+        background: rgb(61 107 40 / 0.45);
+        border: 1px solid rgb(134 197 94 / 0.5);
+        border-radius: 999px;
+    }
+
+    .success-body {
+        padding: 1.5rem 1.35rem 1.75rem;
+    }
+
+    .success-section-title {
+        font-family: var(--gld-font-display);
+        font-size: 1.1rem;
+        color: var(--gld-wood);
+        margin-bottom: 0.85rem;
+        padding-bottom: 0.35rem;
+        border-bottom: 1px solid rgb(135 110 62 / 0.35);
+    }
+
+    .success-details {
+        list-style: none;
+        margin-bottom: 1.25rem;
+    }
+
+    .success-details li {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.55rem 0;
+        border-bottom: 1px solid rgb(135 110 62 / 0.2);
+        font-size: 0.92rem;
+    }
+
+    .success-details li:last-child { border-bottom: none; }
+
+    .success-details strong {
+        color: var(--gld-wood);
+        flex-shrink: 0;
+    }
+
+    .success-details span {
+        text-align: right;
+        color: var(--gld-text-muted);
+        word-break: break-word;
+    }
+
+    .license-block {
+        background: #fff9ed;
+        border: 2px solid #c9a227;
+        border-radius: 8px;
+        padding: 1rem;
+        margin-bottom: 1.25rem;
+    }
+
+    .license-block label {
+        display: block;
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: #8b6914;
+        margin-bottom: 0.5rem;
+    }
+
+    .license-row {
+        display: flex;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+    }
+
+    .license-row input {
+        flex: 1 1 200px;
+        min-width: 0;
+        padding: 0.65rem 0.75rem;
+        font-family: "Courier New", Courier, monospace;
+        font-size: 0.88rem;
+        color: #f4e4bc;
+        background: #3d2814;
+        border: 1px solid #8b6914;
+        border-radius: 4px;
+    }
+
+    .btn-copy {
+        padding: 0.65rem 1rem;
+        font-size: 0.88rem;
+        font-weight: 600;
+        font-family: inherit;
+        color: #fff8cf;
+        background: linear-gradient(180deg, #5c3a1c 0%, #3d2814 100%);
+        border: 1px solid rgb(255 204 102 / 0.45);
+        border-radius: 4px;
+        cursor: pointer;
+        transition: box-shadow 0.15s, border-color 0.15s;
+    }
+
+    .btn-copy:hover {
+        border-color: var(--gld-gold);
+        box-shadow: 0 0 12px rgb(255 204 102 / 0.2);
+    }
+
+    .success-steps {
+        margin: 0 0 1.25rem;
+        padding-left: 1.2rem;
+        font-size: 0.9rem;
+        line-height: 1.55;
+        color: var(--gld-text);
+    }
+
+    .success-steps li { margin-bottom: 0.45rem; }
+
+    .success-steps a {
+        color: var(--gld-wood);
+        font-weight: 600;
+    }
+
+    .success-note {
+        font-size: 0.84rem;
+        color: var(--gld-text-muted);
+        line-height: 1.5;
+        margin-bottom: 1.25rem;
+    }
+
+    .success-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 0.65rem;
+    }
+
+    .btn-primary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        width: 100%;
+        padding: 0.75rem 1rem;
+        font-size: 0.95rem;
+        font-weight: 600;
+        font-family: var(--gld-font-display);
+        color: #fff8cf;
+        text-decoration: none;
+        background: linear-gradient(180deg, rgb(186 151 0 / 0.45), rgb(92 58 28 / 0.55));
+        border: 1px solid var(--gld-gold);
+        border-radius: 4px;
+        cursor: pointer;
+        transition: box-shadow 0.15s;
+    }
+
+    .btn-primary:hover {
+        box-shadow: 0 0 16px rgb(255 204 102 / 0.22);
+    }
+
+    .btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        width: 100%;
+        padding: 0.7rem 1rem;
+        font-size: 0.88rem;
+        font-weight: 600;
+        color: var(--gld-wood);
+        text-decoration: none;
+        background: rgb(255 255 255 / 0.35);
+        border: 1px solid rgb(135 110 62 / 0.45);
+        border-radius: 4px;
+    }
+
+    .btn-secondary:hover {
+        border-color: var(--gld-border);
+        background: rgb(255 255 255 / 0.55);
+    }
+
+    .toast {
+        position: fixed;
+        bottom: 1.5rem;
+        left: 50%;
+        transform: translateX(-50%) translateY(120%);
+        padding: 0.75rem 1.25rem;
+        font-size: 0.9rem;
+        font-weight: 600;
+        color: #fff;
+        background: var(--gld-success);
+        border: 1px solid rgb(134 197 94 / 0.6);
+        border-radius: 6px;
+        box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+        opacity: 0;
+        transition: transform 0.3s ease, opacity 0.3s ease;
+        z-index: 100;
+    }
+
+    .toast.show {
+        transform: translateX(-50%) translateY(0);
+        opacity: 1;
+    }
+
+    .loading-state {
+        text-align: center;
+        padding: 2rem 1rem;
+        color: var(--gld-text-muted);
+        font-size: 0.95rem;
+    }
+
+    .error-state {
+        text-align: center;
+        padding: 1.5rem 1rem;
+        color: #8b2222;
+        font-size: 0.92rem;
+        line-height: 1.5;
+    }
+
+    @media (max-width: 480px) {
+        .success-details li {
+            flex-direction: column;
+            gap: 0.2rem;
+        }
+        .success-details span { text-align: left; }
+    }
+</style>
+
+<div class="success-shell">
+    <div class="success-top">
+        <a class="success-back" href="https://gladiusbot.itch.io/gladiusbot-messager"><i class="fas fa-arrow-left" aria-hidden="true"></i> Back to Messager page</a>
+    </div>
+
+    <div class="success-card">
+        <header class="success-header">
+            <img src="./images/gladiusbot-mark.svg" alt="GladiusBot">
+            <h1>Purchase completed</h1>
+            <p>Your payment was confirmed. Your Messager key is ready to redeem.</p>
+            <span class="success-badge"><i class="fas fa-check-circle"></i> Payment approved</span>
+        </header>
+
+        <div class="success-body" id="success-content">
+            <div class="loading-state" id="loading-state">
+                <i class="fas fa-spinner fa-spin"></i> Loading your Messager key…
+            </div>
+
+            <div id="license-panel" class="hidden" hidden>
+                <h2 class="success-section-title">Purchase details</h2>
+                <ul class="success-details">
+                    <li><strong>Pack</strong> <span id="plan">—</span></li>
+                    <li><strong>Credits</strong> <span id="credits">—</span></li>
+                    <li><strong>Note</strong> <span>Each key can be redeemed once. Packs stack.</span></li>
+                    <li><strong>E-mail</strong> <span id="customerEmail">—</span></li>
+                </ul>
+
+                <div class="license-block">
+                    <label for="licenseKey">Messager key</label>
+                    <div class="license-row">
+                        <input type="text" id="licenseKey" readonly aria-label="Messager key">
+                        <button type="button" class="btn-copy" onclick="copyKey()"><i class="fas fa-copy"></i> Copy</button>
+                    </div>
+                </div>
+
+                <h2 class="success-section-title">How to redeem</h2>
+                <ol class="success-steps">
+                    <li>Install <a href="https://chromewebstore.google.com/detail/gld-messager/edjmembjpmijpmjogljekmcpmfadkdpm" target="_blank" rel="noopener">GladiusBot - Messager</a> from the Chrome Web Store.</li>
+                    <li>Open Gladiatus → <strong>Messages</strong> → <strong>New message</strong>.</li>
+                    <li>Open the Messager panel and <strong>Register</strong> (free) or <strong>Login</strong>.</li>
+                    <li>Open settings → <strong>Validate license</strong> → paste the key above → confirm.</li>
+                    <li>The credits are added to your Messager account and work on any server or character with that login.</li>
+                </ol>
+
+                <p class="success-note">We also sent this key to your email. Keep it in a safe place until you redeem it.</p>
+
+                <div class="success-actions">
+                    <a class="btn-primary" href="https://chromewebstore.google.com/detail/gld-messager/edjmembjpmijpmjogljekmcpmfadkdpm" target="_blank" rel="noopener">
+                        <i class="fab fa-chrome"></i> Install Messager
+                    </a>
+                </div>
+            </div>
+
+            <div id="error-panel" class="error-state hidden" hidden>
+                <p><strong>Your Messager key is not ready yet.</strong></p>
+                <p style="margin-top:0.5rem;">The payment may still be processing. Check your email in a few minutes or contact support at <a href="mailto:gldbotsuport@gmail.com">gldbotsuport@gmail.com</a>.</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="toast" id="copyNotification" role="status">Key copied!</div>
+
+<script>
+    const API_BASE = window.location.origin;
+    const LIFETIME_MESSAGES = 99999999;
+
+    function formatCredits(messages) {
+        const n = Number(messages) || 0;
+        if (n >= LIFETIME_MESSAGES) return 'Unlimited sends (lifetime)';
+        return n.toLocaleString('en-US') + ' sends';
+    }
+
+    function showLicensePanel() {
+        document.getElementById('loading-state').hidden = true;
+        document.getElementById('loading-state').classList.add('hidden');
+        const panel = document.getElementById('license-panel');
+        panel.hidden = false;
+        panel.classList.remove('hidden');
+    }
+
+    function showErrorPanel() {
+        document.getElementById('loading-state').hidden = true;
+        document.getElementById('loading-state').classList.add('hidden');
+        const panel = document.getElementById('error-panel');
+        panel.hidden = false;
+        panel.classList.remove('hidden');
+    }
+
+    function fillLicenseData(data) {
+        document.getElementById('licenseKey').value = data.licenseKey || '';
+        document.getElementById('plan').innerText = data.plan || 'GladiusBot Messager';
+        document.getElementById('credits').innerText = formatCredits(data.messages);
+        document.getElementById('customerEmail').innerText = data.email || '—';
+        showLicensePanel();
+    }
+
+    async function copyKey() {
+        const key = document.getElementById('licenseKey').value;
+        if (!key) return;
+        try {
+            await navigator.clipboard.writeText(key);
+        } catch (e) {
+            const input = document.getElementById('licenseKey');
+            input.select();
+            document.execCommand('copy');
+        }
+        const toast = document.getElementById('copyNotification');
+        toast.classList.add('show');
+        setTimeout(() => toast.classList.remove('show'), 2800);
+    }
+
+    async function fetchLicenseInfo() {
+        const urlParams = new URLSearchParams(window.location.search);
+        const sessionId = urlParams.get('session_id') || urlParams.get('payment_intent');
+
+        if (sessionId) {
+            for (let attempt = 0; attempt < 10; attempt++) {
+                try {
+                    if (sessionId.startsWith('pi_')) {
+                        await fetch(`${API_BASE}/stripe/payment-intent/${encodeURIComponent(sessionId)}/complete`, { method: 'POST' });
+                    }
+                    const response = await fetch(`${API_BASE}/license-info?session_id=${encodeURIComponent(sessionId)}`);
+                    const data = await response.json();
+                    if (response.ok && data.licenseKey) {
+                        fillLicenseData(data);
+                        return;
+                    }
+                } catch (error) {
+                    console.error('Erro ao buscar licença:', error);
+                }
+                await new Promise((resolve) => setTimeout(resolve, 3000));
+            }
+            showErrorPanel();
+            return;
+        }
+
+        showErrorPanel();
+    }
+
+    window.addEventListener('DOMContentLoaded', fetchLicenseInfo);
+</script>
+</body>
+</html>

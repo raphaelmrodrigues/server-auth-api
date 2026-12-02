@@ -94,12 +94,18 @@ const {
     getStripePlan,
     findStripePlanByPrice,
 } = require('./stripe-plans');
+const {
+    MESSAGER_PLANS,
+    getMessagerPlan,
+    isMessagerPlanCode,
+} = require('./messager-plans');
 const paypal = require('./paypal');
 const {
     PURCHASE_FROM,
     PURCHASE_REPLY_TO,
     buildPurchaseEmailHtml,
     buildCardPurchaseEmailHtml,
+    buildMessagerPurchaseEmailHtml,
     buildCryptoConfirmationEmailHtml,
     buildCryptoRejectionEmailHtml,
     buildPasswordResetEmailHtml,
@@ -116,6 +122,8 @@ const {
     MESSAGER_ITCH_PLANS,
     isItchLicenseKey,
     isItchLicenseRecord,
+    isMessagerLicenseKey,
+    generateMessagerLicenseKey,
     applyItchActivationDates,
     buildItchLicenseDocument,
     buildMessagerItchLicenseDocument,
@@ -247,6 +255,9 @@ const License = mongoose.model('license', {
     /** Estorno ou contestação: a licença é invalidada (expireDate = momento da revogação). */
     revokedAt: Date,
     revokedReason: String,
+    /** Chave MSG-... do Messager: conta (user) que resgatou, para estorno descontar os envios. */
+    redeemedBy: String,
+    redeemedAt: Date,
     /** Messager: trial gratuito já concedido nesta conta */
     msgTrialClaimed: Boolean,
     /** Messager: playerId que recebeu o trial nesta conta */
@@ -494,10 +505,89 @@ async function issuePaidLicense({ audit, orderId, paymentId, paymentMethod, plan
     return license;
 }
 
+/**
+ * Chave MSG-... do Messager para um pagamento confirmado (Stripe ou PayPal). O comprador resgata em
+ * /ps, que soma plan.messages na conta dele. Mesmo upsert idempotente por orderId do issuePaidLicense.
+ */
+async function issueMessagerLicense({ audit, orderId, paymentId, paymentMethod, plan, email, amount, country, customerName }) {
+    const label = paymentMethod === 'paypal' ? 'PayPal' : 'Stripe';
+    const result = await License.findOneAndUpdate(
+        { sessionId: orderId },
+        {
+            $setOnInsert: {
+                user: '',
+                licenseKey: generateMessagerLicenseKey(),
+                valid: 'valid',
+                plan: plan.title,
+                messages: plan.messages,
+                trial: false,
+                email,
+                country: country || '',
+                sessionId: orderId,
+                payment_id: paymentId,
+                payment_method: paymentMethod,
+                transaction_amount: amount,
+            },
+        },
+        { upsert: true, new: true, includeResultMetadata: true }
+    );
+    const license = result.value;
+    audit.licenseLink = license._id;
+    if (result.lastErrorObject?.updatedExisting) {
+        audit.status = 'ignored';
+        audit.auditNotes = `${label}: chave do Messager já gerada para este pedido (evento repetido).`;
+        await new SaleAudit(audit).save();
+        return license;
+    }
+
+    audit.status = 'approved';
+    audit.auditNotes = `${label}: pagamento aprovado e chave do Messager gerada.`;
+    await new SaleAudit(audit).save();
+    console.log(`${label}: chave do Messager gerada`, license.licenseKey, 'para', email);
+
+    try {
+        await sgMail.send({
+            to: [...new Set([email, 'gldbotsuport@gmail.com'])],
+            from: PURCHASE_FROM,
+            replyTo: PURCHASE_REPLY_TO,
+            subject: 'Your GladiusBot Messager key — purchase confirmed',
+            html: buildMessagerPurchaseEmailHtml({
+                customerName: customerName || email.split('@')[0],
+                planLabel: plan.title,
+                licenseKey: license.licenseKey,
+                messages: plan.messages,
+                lifetime: Boolean(plan.lifetime),
+            }),
+            attachments: getPurchaseEmailAttachments(),
+        });
+    } catch (mailErr) {
+        console.error(`${label}: erro ao enviar e-mail da chave do Messager:`, mailErr?.response?.body || mailErr);
+    }
+    return license;
+}
+
 /** Marca de origem nos PaymentIntents do formulário próprio; os da Checkout Session não a têm. */
 const USD_CHECKOUT_SOURCE = 'gld_usd_checkout';
+const MESSAGER_CHECKOUT_SOURCE = 'gld_messager_checkout';
 
-/** Licença do formulário de cartão no checkout-usd.html (PaymentIntent criado em /stripe/payment-intent). */
+/**
+ * Bot e Messager compartilham os endpoints de pagamento; o código do plano decide o produto
+ * (15DAYS/30DAYS/60DAYS = bot, MSG_* = Messager).
+ */
+function resolveCheckoutPlan(planCode) {
+    const code = String(planCode || '').toUpperCase();
+    if (isMessagerPlanCode(code)) {
+        return { code, kind: 'messager', plan: getMessagerPlan(code), source: MESSAGER_CHECKOUT_SOURCE };
+    }
+    const plan = getStripePlan(code);
+    return plan ? { code, kind: 'bot', plan, source: USD_CHECKOUT_SOURCE } : null;
+}
+
+function issueLicenseForCheckout(kind, params) {
+    return kind === 'messager' ? issueMessagerLicense(params) : issuePaidLicense(params);
+}
+
+/** Licença do formulário de cartão (checkout-usd.html ou checkout-messager.html), PaymentIntent de /stripe/payment-intent. */
 async function fulfillStripePaymentIntent(paymentIntentId, eventType) {
     const audit = {
         paymentId: paymentIntentId,
@@ -506,7 +596,8 @@ async function fulfillStripePaymentIntent(paymentIntentId, eventType) {
         auditNotes: 'Stripe: processamento iniciado.',
     };
     const intent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge'] });
-    if (intent.metadata?.source !== USD_CHECKOUT_SOURCE) return;
+    const source = intent.metadata?.source;
+    if (source !== USD_CHECKOUT_SOURCE && source !== MESSAGER_CHECKOUT_SOURCE) return;
 
     audit.paymentDetails = {
         id: intent.id,
@@ -522,11 +613,12 @@ async function fulfillStripePaymentIntent(paymentIntentId, eventType) {
     }
 
     const planCode = String(intent.metadata.plan_code || '').toUpperCase();
-    const plan = getStripePlan(planCode);
+    const resolved = resolveCheckoutPlan(planCode);
+    const plan = resolved && resolved.source === source ? resolved.plan : null;
     const email = normalizeEmail(intent.metadata.email || intent.receipt_email || '');
     audit.email = email;
     audit.planCode = planCode;
-    if (!plan || !email || intent.metadata.price_id !== plan.priceId) {
+    if (!plan || !email || (intent.metadata.price_id || '') !== (plan.priceId || '')) {
         audit.status = 'error';
         audit.auditNotes = `Stripe: plano, preço ou e-mail inválido (plan=${planCode || 'N/A'}, email=${email || 'N/A'}).`;
         await new SaleAudit(audit).save();
@@ -535,7 +627,7 @@ async function fulfillStripePaymentIntent(paymentIntentId, eventType) {
     }
 
     const billing = intent.latest_charge?.billing_details || {};
-    await issuePaidLicense({
+    await issueLicenseForCheckout(resolved.kind, {
         audit,
         orderId: intent.id,
         paymentId: intent.id,
@@ -580,24 +672,52 @@ async function revokeLicenseByPayment({ paymentMethod, paymentIds, reason, event
     }
 
     const now = new Date();
-    license.expireDate = now;
-    license.valid = 'revoked';
-    license.revokedAt = now;
-    license.revokedReason = reason;
-    await license.save();
-    audit.auditNotes = `${reason}: licença ${license.licenseKey} revogada.`;
+    // Atômico: o retorno é o estado anterior, então um resgate (/ps) simultâneo não escapa do desconto.
+    const previous = await License.findOneAndUpdate(
+        { _id: license._id, revokedAt: { $exists: false } },
+        { $set: { expireDate: now, valid: 'revoked', revokedAt: now, revokedReason: reason } },
+        { new: false }
+    );
+    if (!previous) {
+        audit.status = 'ignored';
+        audit.auditNotes = `${reason}: licença já estava revogada.`;
+        await new SaleAudit(audit).save();
+        return;
+    }
+
+    let messagerNote = '';
+    if (isMessagerLicenseKey(previous.licenseKey)) {
+        const credits = Number(previous.messages) || 0;
+        if (previous.valid !== 'used') {
+            messagerNote = 'Chave do Messager ainda não resgatada: não pode mais ser usada.';
+        } else if (previous.redeemedBy) {
+            const account = await License.findOneAndUpdate(
+                { user: previous.redeemedBy },
+                [{ $set: { messages: { $max: [0, { $subtract: [{ $ifNull: ['$messages', 0] }, credits] }] } } }],
+                { new: true }
+            );
+            messagerNote = account
+                ? `Chave já resgatada pela conta "${previous.redeemedBy}": ${credits} envios descontados (saldo atual ${account.messages}).`
+                : `Chave resgatada pela conta "${previous.redeemedBy}", mas a conta não foi encontrada: nada descontado.`;
+        } else {
+            messagerNote = 'Chave já resgatada, mas sem registro da conta: desconte os envios manualmente.';
+        }
+    }
+
+    audit.auditNotes = `${reason}: licença ${previous.licenseKey} revogada.${messagerNote ? ` ${messagerNote}` : ''}`;
     await new SaleAudit(audit).save();
     console.log(audit.auditNotes);
 
     await notifySupport(
         `[GladiusBot] Licença revogada — ${reason}`,
         `<p><b>${reason}</b> (${paymentMethod}).</p>
-         <p>Licença: <code>${license.licenseKey}</code><br>
-         Plano: ${license.plan}<br>
-         E-mail do comprador: ${license.email}<br>
-         PlayerID vinculado: ${license.playerid || '(nenhum)'}<br>
+         <p>Licença: <code>${previous.licenseKey}</code><br>
+         Plano: ${previous.plan}<br>
+         E-mail do comprador: ${previous.email}<br>
+         PlayerID vinculado: ${previous.playerid || '(nenhum)'}<br>
          Pagamento: ${ids.join(', ')}</p>
-         <p>A licença foi invalidada automaticamente.</p>`
+         <p>A licença foi invalidada automaticamente.</p>
+         ${messagerNote ? `<p>${messagerNote}</p>` : ''}`
     );
 }
 
@@ -873,6 +993,7 @@ app.get('/license-info', async (req, res) => {
             licenseKey: license.licenseKey,
             expirationDate: license.expireDate,
             plan: license.plan,
+            messages: license.messages,
             customerName: license.customerName,
             email: license.email,
             country: license.country
@@ -2307,8 +2428,9 @@ app.post('/stripe/checkout', async (req, res) => {
 
 const stripePriceCache = new Map();
 
-/** Valor cobrado vem do Price da Stripe (não do navegador); cache de 10 min. */
+/** Valor cobrado vem do Price da Stripe (não do navegador); cache de 10 min. Sem Price (Messager em teste), usa amountUsd. */
 async function getStripePriceAmount(plan) {
+    if (!plan.priceId) return { amount: Math.round(plan.amountUsd * 100), currency: 'usd' };
     const cached = stripePriceCache.get(plan.priceId);
     if (cached && cached.expiresAt > Date.now()) return cached;
     const price = await stripe.prices.retrieve(plan.priceId);
@@ -2317,18 +2439,22 @@ async function getStripePriceAmount(plan) {
     return entry;
 }
 
+/** ?product=messager devolve os pacotes do Messager (checkout-messager.html); sem parâmetro, os planos do bot. */
 app.get('/payments/config', async (req, res) => {
     const paypalCfg = paypal.getPaypalConfig();
+    const isMessager = req.query.product === 'messager';
     const plans = [];
-    for (const code of Object.keys(STRIPE_PLANS)) {
-        const plan = getStripePlan(code);
+    for (const code of Object.keys(isMessager ? MESSAGER_PLANS : STRIPE_PLANS)) {
+        const plan = isMessager ? getMessagerPlan(code) : getStripePlan(code);
         let amount = Math.round(plan.amountUsd * 100);
         try {
             amount = (await getStripePriceAmount(plan)).amount;
         } catch (err) {
             console.error('Stripe: erro ao ler preço', plan.priceId, err.message);
         }
-        plans.push({ code, title: plan.title, duration: plan.duration, amount, paypalAmount: plan.amountUsd });
+        plans.push(isMessager
+            ? { code, title: plan.title, messages: plan.messages, lifetime: Boolean(plan.lifetime), amount }
+            : { code, title: plan.title, duration: plan.duration, amount, paypalAmount: plan.amountUsd });
     }
     res.json({
         stripePublishableKey: STRIPE_TEST_MODE ? process.env.STRIPE_TEST_PUBLISHABLE_KEY : process.env.STRIPE_PUBLISHABLE_KEY,
@@ -2344,11 +2470,11 @@ app.get('/payments/config', async (req, res) => {
 });
 
 app.post('/stripe/payment-intent', async (req, res) => {
-    const planCode = String(req.body.plan_code || '').toUpperCase();
-    const plan = getStripePlan(planCode);
-    if (!plan) {
+    const resolved = resolveCheckoutPlan(req.body.plan_code);
+    if (!resolved) {
         return res.status(400).json({ error: 'Invalid plan.' });
     }
+    const { code: planCode, plan, source } = resolved;
     const email = normalizeEmail(req.body.email || '');
     if (!email || !isValidEmail(email)) {
         return res.status(400).json({ error: 'Invalid email.' });
@@ -2362,7 +2488,7 @@ app.post('/stripe/payment-intent', async (req, res) => {
             payment_method_types: ['card'],
             receipt_email: email,
             description: plan.title,
-            metadata: { source: USD_CHECKOUT_SOURCE, plan_code: planCode, email, price_id: plan.priceId },
+            metadata: { source, plan_code: planCode, email, price_id: plan.priceId || '' },
         });
         return res.json({ clientSecret: intent.client_secret, paymentIntentId: intent.id });
     } catch (err) {
@@ -2395,7 +2521,8 @@ async function fulfillPaypalOrder(order, eventType) {
     const unit = order.purchase_units?.[0] || {};
     const capture = unit.payments?.captures?.[0];
     const parsed = paypal.parseCustomId(unit.custom_id || capture?.custom_id);
-    const plan = getStripePlan(parsed.planCode);
+    const resolved = resolveCheckoutPlan(parsed.planCode);
+    const plan = resolved?.plan;
     const email = normalizeEmail(parsed.email || order.payer?.email_address || '');
     const audit = {
         paymentId: order.id,
@@ -2432,7 +2559,7 @@ async function fulfillPaypalOrder(order, eventType) {
     }
 
     const payerName = [order.payer?.name?.given_name, order.payer?.name?.surname].filter(Boolean).join(' ');
-    return issuePaidLicense({
+    return issueLicenseForCheckout(resolved.kind, {
         audit,
         orderId: order.id,
         paymentId: capture.id,
@@ -2449,11 +2576,11 @@ app.post('/paypal/orders', async (req, res) => {
     if (!paypal.getPaypalConfig().enabled) {
         return res.status(404).json({ error: 'PayPal is not available.' });
     }
-    const planCode = String(req.body.plan_code || '').toUpperCase();
-    const plan = getStripePlan(planCode);
-    if (!plan) {
+    const resolved = resolveCheckoutPlan(req.body.plan_code);
+    if (!resolved) {
         return res.status(400).json({ error: 'Invalid plan.' });
     }
+    const { code: planCode, plan } = resolved;
     const email = normalizeEmail(req.body.email || '');
     if (!email || !isValidEmail(email)) {
         return res.status(400).json({ error: 'Invalid email.' });
@@ -3075,13 +3202,22 @@ app.post('/ps', async (req, res) => {
             return res.status(404).json({ success: false, message: 'User does not exist, please login' });
         }
 
-        let newMessageCount = userRecord.messages + licenseRecord.messages;
+        // Marca a chave como usada de forma atômica antes de somar: dois resgates simultâneos não somam duas vezes.
+        const claimed = await License.findOneAndUpdate(
+            { _id: licenseRecord._id, valid: 'valid' },
+            { $set: { valid: 'used', redeemedBy: user, redeemedAt: new Date() } },
+            { new: true }
+        );
+        if (!claimed) {
+            return res.status(400).json({ success: false, message: 'License key already used' });
+        }
 
-        userRecord.messages = newMessageCount;
-        await userRecord.save();
-
-        licenseRecord.valid = 'used';
-        await licenseRecord.save();
+        const updatedUser = await License.findOneAndUpdate(
+            { _id: userRecord._id },
+            { $inc: { messages: Number(claimed.messages) || 0 } },
+            { new: true }
+        );
+        const newMessageCount = updatedUser.messages;
 
         return res.status(200).json({
             success: true,
@@ -3418,6 +3554,12 @@ app.post('/validate-license', async (req, res) => {
     }
 
     try {
+        // Chave do Messager colada no bot: sem isso, linkLicenseToPlayer apagaria a licença atual do jogador.
+        if (isMessagerLicenseKey(license)) {
+            recordSessionFail('validate-license', idkps, 'messager_key', ctx);
+            return res.json({ valid: false, message: 'This is a Messager key. Redeem it in the Messager panel (settings → Validate license).' });
+        }
+
         // Verificar se a licença existe com um playerid vazio
         let licenseData = await License.findOne({ licenseKey: license });
 
