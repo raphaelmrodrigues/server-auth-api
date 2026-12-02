@@ -2332,7 +2332,13 @@ app.get('/payments/config', async (req, res) => {
     }
     res.json({
         stripePublishableKey: STRIPE_TEST_MODE ? process.env.STRIPE_TEST_PUBLISHABLE_KEY : process.env.STRIPE_PUBLISHABLE_KEY,
-        paypal: { enabled: paypalCfg.enabled, clientId: paypalCfg.enabled ? paypalCfg.clientId : null },
+        paypal: {
+            enabled: paypalCfg.enabled,
+            clientId: paypalCfg.enabled ? paypalCfg.clientId : null,
+            sdkBase: paypalCfg.sdkBase,
+            sandbox: paypalCfg.sandbox,
+            currency: paypalCfg.currency || 'BRL',
+        },
         plans,
     });
 });
@@ -2384,20 +2390,28 @@ app.post('/stripe/payment-intent/:id/complete', async (req, res) => {
     }
 });
 
-/** Pedido PayPal capturado: valida valor e plano e gera a licença (idempotente pelo id do pedido). */
+/** Pedido PayPal capturado: valida plano/e-mail e o BRL gravado no custom_id (idempotente pelo id do pedido). */
 async function fulfillPaypalOrder(order, eventType) {
     const unit = order.purchase_units?.[0] || {};
     const capture = unit.payments?.captures?.[0];
-    const { planCode, email: customEmail } = paypal.parseCustomId(unit.custom_id || capture?.custom_id);
-    const plan = getStripePlan(planCode);
-    const email = normalizeEmail(customEmail || order.payer?.email_address || '');
+    const parsed = paypal.parseCustomId(unit.custom_id || capture?.custom_id);
+    const plan = getStripePlan(parsed.planCode);
+    const email = normalizeEmail(parsed.email || order.payer?.email_address || '');
     const audit = {
         paymentId: order.id,
         webhookType: eventType,
         status: 'pending',
         email,
-        planCode,
-        paymentDetails: { id: order.id, status: order.status, capture_id: capture?.id, capture_status: capture?.status, amount: capture?.amount },
+        planCode: parsed.planCode,
+        paymentDetails: {
+            id: order.id,
+            status: order.status,
+            capture_id: capture?.id,
+            capture_status: capture?.status,
+            amount: capture?.amount,
+            expected_brl: parsed.amountBrl,
+            expected_usd: parsed.amountUsd,
+        },
     };
 
     if (order.status !== 'COMPLETED' || capture?.status !== 'COMPLETED') {
@@ -2406,9 +2420,12 @@ async function fulfillPaypalOrder(order, eventType) {
         return null;
     }
     const paidValue = capture.amount?.value;
-    if (!plan || !email || capture.amount?.currency_code !== 'USD' || paidValue !== plan.amountUsd.toFixed(2)) {
+    const currencyOk = capture.amount?.currency_code === 'BRL';
+    const amountOk = !!parsed.amountBrl && paidValue === parsed.amountBrl;
+    const usdOk = !parsed.amountUsd || parsed.amountUsd === plan?.amountUsd?.toFixed(2);
+    if (!plan || !email || !currencyOk || !amountOk || !usdOk) {
         audit.status = 'error';
-        audit.auditNotes = `PayPal: plano, valor ou e-mail inválido (plan=${planCode || 'N/A'}, valor=${paidValue}, email=${email || 'N/A'}).`;
+        audit.auditNotes = `PayPal: plano, valor ou e-mail inválido (plan=${parsed.planCode || 'N/A'}, pago=${paidValue} ${capture.amount?.currency_code || ''}, esperado=${parsed.amountBrl || 'N/A'} BRL, email=${email || 'N/A'}).`;
         await new SaleAudit(audit).save();
         console.error(audit.auditNotes);
         return null;
@@ -2442,10 +2459,21 @@ app.post('/paypal/orders', async (req, res) => {
         return res.status(400).json({ error: 'Invalid email.' });
     }
     try {
-        const order = await paypal.createOrder({ planCode, plan, email });
+        const { order, fx } = await paypal.createOrder({ planCode, plan, email });
+        console.log(`PayPal: pedido ${order.id} ${planCode} USD ${fx.amountUsd} → BRL ${fx.amountBrl} (${fx.source}, rate=${fx.rate})`);
         return res.json({ id: order.id });
     } catch (err) {
+        const issue = err.details?.details?.[0]?.issue;
         console.error('PayPal: erro ao criar pedido:', err.message, err.details || '');
+        if (issue === 'UNSUPPORTED_PAYEE_CURRENCY' || issue === 'PAYEE_ACCOUNT_RESTRICTED') {
+            return res.status(502).json({
+                error: 'PayPal rejected this merchant account currency settings.',
+                issue,
+            });
+        }
+        if (/cotação|BCB|AwesomeAPI|FX/i.test(err.message)) {
+            return res.status(503).json({ error: 'Could not fetch the exchange rate. Please try again.' });
+        }
         return res.status(500).json({ error: 'Could not start PayPal. Please try again.' });
     }
 });

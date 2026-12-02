@@ -644,10 +644,12 @@
             });
         }
 
-        function setupPaypal(clientId) {
+        function setupPaypal(clientId, sdkBase, currency) {
             var script = document.createElement('script');
-            script.src = 'https://www.paypal.com/sdk/js?client-id=' + encodeURIComponent(clientId) +
-                '&currency=USD&intent=capture&components=buttons&disable-funding=card,credit,paylater';
+            // Pedido PayPal é criado em BRL (equivalente ao USD); o SDK precisa da mesma moeda.
+            script.src = (sdkBase || 'https://www.paypal.com') + '/sdk/js?client-id=' + encodeURIComponent(clientId) +
+                '&currency=' + encodeURIComponent(currency || 'BRL') +
+                '&intent=capture&components=buttons&disable-funding=card,credit,paylater';
             script.onload = function () {
                 document.getElementById('paypal-section').hidden = false;
                 window.paypal.Buttons({
@@ -705,7 +707,9 @@
                 selectPlan(selectedPlan);
                 if (!config.stripePublishableKey) throw new Error('missing key');
                 setupStripe(config.stripePublishableKey);
-                if (config.paypal && config.paypal.enabled && config.paypal.clientId) setupPaypal(config.paypal.clientId);
+                if (config.paypal && config.paypal.enabled && config.paypal.clientId) {
+                    setupPaypal(config.paypal.clientId, config.paypal.sdkBase, config.paypal.currency);
+                }
             } catch (err) {
                 document.getElementById('payment-element').innerHTML = '';
                 showMessage('The payment form could not be loaded. Please refresh the page or contact gldbotsuport@gmail.com.');

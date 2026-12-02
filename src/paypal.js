@@ -1,8 +1,11 @@
 /**
  * PayPal Orders v2 (REST). No modo teste (--stripe-test) usa o sandbox e as variáveis PAYPAL_TEST_*;
  * em produção só fica ativo com PAYPAL_ENABLED=true.
+ *
+ * Conta BR: o pedido é criado em BRL, convertido do preço-base em USD (cotação + arredondamento para cima).
  */
 const { STRIPE_TEST_MODE } = require('./stripe-plans');
+const { convertUsdToBrlCeil } = require('./fx-usd-brl');
 
 function getPaypalConfig() {
     if (STRIPE_TEST_MODE) {
@@ -14,6 +17,9 @@ function getPaypalConfig() {
             secret,
             webhookId: process.env.PAYPAL_TEST_WEBHOOK_ID || '',
             apiBase: 'https://api-m.sandbox.paypal.com',
+            sdkBase: 'https://www.sandbox.paypal.com',
+            sandbox: true,
+            currency: 'BRL',
         };
     }
     const clientId = process.env.PAYPAL_CLIENT_ID || '';
@@ -24,14 +30,19 @@ function getPaypalConfig() {
         secret,
         webhookId: process.env.PAYPAL_WEBHOOK_ID || '',
         apiBase: 'https://api-m.paypal.com',
+        sdkBase: 'https://www.paypal.com',
+        sandbox: false,
+        currency: 'BRL',
     };
 }
 
 let cachedToken = null;
 
 async function getAccessToken() {
-    if (cachedToken && cachedToken.expiresAt > Date.now() + 60_000) return cachedToken.value;
     const cfg = getPaypalConfig();
+    if (cachedToken && cachedToken.apiBase === cfg.apiBase && cachedToken.expiresAt > Date.now() + 60_000) {
+        return cachedToken.value;
+    }
     const response = await fetch(`${cfg.apiBase}/v1/oauth2/token`, {
         method: 'POST',
         headers: {
@@ -44,7 +55,11 @@ async function getAccessToken() {
     if (!response.ok || !data.access_token) {
         throw new Error(`PayPal auth falhou (${response.status}): ${data.error_description || data.error || 'sem detalhe'}`);
     }
-    cachedToken = { value: data.access_token, expiresAt: Date.now() + (data.expires_in || 0) * 1000 };
+    cachedToken = {
+        value: data.access_token,
+        apiBase: cfg.apiBase,
+        expiresAt: Date.now() + (data.expires_in || 0) * 1000,
+    };
     return cachedToken.value;
 }
 
@@ -71,33 +86,42 @@ async function paypalRequest(method, path, body, extraHeaders = {}) {
     return data;
 }
 
-/** custom_id leva plano e e-mail para o pedido se recuperar sozinho no webhook. */
-function buildCustomId(planCode, email) {
-    return `${planCode}|${email}`.slice(0, 127);
+/**
+ * custom_id: PLAN|email|amountBrl|amountUsd
+ * (e-mail não contém '|'; cabe no limite de 127 chars do PayPal)
+ */
+function buildCustomId(planCode, email, amountBrl, amountUsd) {
+    return `${planCode}|${email}|${amountBrl}|${amountUsd}`.slice(0, 127);
 }
 
 function parseCustomId(customId) {
-    const [planCode, email] = String(customId || '').split('|');
-    return { planCode: planCode || '', email: email || '' };
+    const [planCode, email, amountBrl, amountUsd] = String(customId || '').split('|');
+    return {
+        planCode: planCode || '',
+        email: email || '',
+        amountBrl: amountBrl || '',
+        amountUsd: amountUsd || '',
+    };
 }
 
-function createOrder({ planCode, plan, email }) {
-    return paypalRequest('POST', '/v2/checkout/orders', {
+async function createOrder({ planCode, plan, email }) {
+    const fx = await convertUsdToBrlCeil(plan.amountUsd);
+    const order = await paypalRequest('POST', '/v2/checkout/orders', {
         intent: 'CAPTURE',
         purchase_units: [{
             reference_id: planCode,
             description: plan.title,
-            custom_id: buildCustomId(planCode, email),
-            amount: { currency_code: 'USD', value: plan.amountUsd.toFixed(2) },
+            custom_id: buildCustomId(planCode, email, fx.amountBrl, fx.amountUsd),
+            amount: { currency_code: 'BRL', value: fx.amountBrl },
         }],
-        // payment_source.experience_context é do fluxo por redirecionamento (pedido nasce
-        // PAYER_ACTION_REQUIRED) e quebra a janela do botão do JS SDK.
+        // payment_source.experience_context é do fluxo por redirecionamento e quebra o botão do JS SDK.
         application_context: {
             brand_name: 'GladiusBot',
             shipping_preference: 'NO_SHIPPING',
             user_action: 'PAY_NOW',
         },
     });
+    return { order, fx };
 }
 
 function captureOrder(orderId) {
