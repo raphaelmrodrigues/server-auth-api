@@ -55,6 +55,7 @@ function sessionJsonPayload(session, extra = {}) {
 const {
     recordSessionOk,
     recordSessionFail,
+    getBlockedEvents,
     getDashboard,
 } = require('./bot-monitor');
 const {
@@ -1607,7 +1608,7 @@ app.get('/admin/bot-monitor', authenticateAdminToken, async (req, res) => {
 app.get('/admin/blocked-players', authenticateAdminToken, async (req, res) => {
     try {
         const players = await listBlockedPlayers();
-        return res.json({ success: true, players });
+        return res.json({ success: true, players, recentAttempts: getBlockedEvents() });
     } catch (error) {
         console.error('Erro ao listar bloqueados:', error);
         return res.status(500).json({ success: false, message: 'Erro ao listar bloqueados.' });

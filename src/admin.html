@@ -616,26 +616,58 @@
             <p id="block-player-msg" class="text-sm text-gray-600"></p>
           </div>
         </div>
-        <div class="admin-card">
+        <div class="admin-card xl:col-span-2">
           <div class="admin-card-header flex justify-between items-center">
             <h3 class="font-semibold text-gray-800">Players bloqueados</h3>
             <button onclick="fetchSecurityPanel()" class="text-sm text-blue-600 hover:underline">Atualizar</button>
           </div>
-          <div class="admin-card-body overflow-x-auto max-h-64">
+          <div class="admin-card-body overflow-x-auto max-h-80">
+            <p class="text-xs text-gray-500 mb-2">As tentativas de quem está bloqueado não aparecem no Monitoramento nem contam como falha; ficam só aqui.</p>
             <table class="min-w-full text-sm">
               <thead class="bg-gray-50 text-gray-500 uppercase text-xs">
                 <tr>
                   <th class="px-2 py-2 text-left">Player ID</th>
                   <th class="px-2 py-2 text-left">Motivo</th>
                   <th class="px-2 py-2 text-left">Desde</th>
+                  <th class="px-2 py-2 text-left">Tentativas</th>
+                  <th class="px-2 py-2 text-left">Último acesso</th>
+                  <th class="px-2 py-2 text-left">Último IP</th>
+                  <th class="px-2 py-2 text-left">Servidor</th>
+                  <th class="px-2 py-2 text-left">Versão</th>
                   <th class="px-2 py-2 text-left"></th>
                 </tr>
               </thead>
               <tbody id="blocked-players-table" class="divide-y divide-gray-100">
-                <tr><td colspan="4" class="px-2 py-3 text-gray-500">—</td></tr>
+                <tr><td colspan="9" class="px-2 py-3 text-gray-500">—</td></tr>
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <div class="admin-card mb-6">
+        <div class="admin-card-header flex justify-between items-center">
+          <h3 class="font-semibold text-gray-800">Acessos de players bloqueados (recentes)</h3>
+          <button onclick="fetchSecurityPanel()" class="text-sm text-blue-600 hover:underline">Atualizar</button>
+        </div>
+        <div class="admin-card-body overflow-x-auto max-h-80">
+          <p class="text-xs text-gray-500 mb-2">Últimas 200 tentativas desde o último reinício do servidor. O total acumulado fica na coluna "Tentativas" acima.</p>
+          <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-gray-500 uppercase text-xs">
+              <tr>
+                <th class="px-2 py-2 text-left">Horário (BRT)</th>
+                <th class="px-2 py-2 text-left">Player ID</th>
+                <th class="px-2 py-2 text-left">Personagem</th>
+                <th class="px-2 py-2 text-left">Servidor</th>
+                <th class="px-2 py-2 text-left">IP</th>
+                <th class="px-2 py-2 text-left">Versão</th>
+                <th class="px-2 py-2 text-left">Endpoint</th>
+              </tr>
+            </thead>
+            <tbody id="blocked-attempts-table" class="divide-y divide-gray-100">
+              <tr><td colspan="7" class="px-2 py-3 text-gray-500">—</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -1249,6 +1281,7 @@
           <p class="text-sm font-medium text-red-800">Falhas (última hora)</p>
           <p class="text-3xl font-bold text-red-600">${data.failuresLastHour || 0}</p>
           <p class="text-xs text-red-700 mt-1">Tentativas inválidas / JWT / licença</p>
+          <p class="text-xs text-gray-500 mt-1">Bloqueados (fora desta conta): ${data.blockedAttemptsLastHour || 0}</p>
         </div>
         <div class="bg-blue-50 border border-blue-100 p-4 rounded-xl">
           <p class="text-sm font-medium text-blue-800">Ativações (última hora)</p>
@@ -1443,6 +1476,7 @@
       const blockedData = await blockedRes.json();
       const abuseData = await abuseRes.json();
       renderBlockedPlayers(blockedData.players || []);
+      renderBlockedAttempts(blockedData.recentAttempts || []);
       renderAbuseSuspicious(abuseData.suspicious || []);
     } catch (e) {
       console.error('Erro segurança:', e);
@@ -1453,17 +1487,49 @@
     const tbody = document.getElementById('blocked-players-table');
     if (!tbody) return;
     if (!players.length) {
-      tbody.innerHTML = '<tr><td colspan="4" class="px-2 py-3 text-gray-500">Nenhum bloqueio ativo.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" class="px-2 py-3 text-gray-500">Nenhum bloqueio ativo.</td></tr>';
       return;
     }
-    tbody.innerHTML = players.map(p => `
+    tbody.innerHTML = players.map(p => {
+      const serverLabel = p.lastServerId ? `s${escapeHtml(p.lastServerId)}${p.lastCountry ? '-' + escapeHtml(p.lastCountry) : ''}` : '—';
+      const ipsTitle = (p.ips || []).length ? ` title="IPs usados: ${escapeHtml(p.ips.join(', '))}"` : '';
+      return `
       <tr>
         <td class="px-2 py-2 font-mono text-xs">${escapeHtml(p.playerId)}</td>
         <td class="px-2 py-2 text-xs">${escapeHtml(p.reason || '—')}</td>
-        <td class="px-2 py-2 text-xs">${formatBRT(p.blockedAt)}</td>
+        <td class="px-2 py-2 text-xs whitespace-nowrap">${formatBRT(p.blockedAt)}</td>
+        <td class="px-2 py-2 text-xs font-semibold">${p.hits || 0}</td>
+        <td class="px-2 py-2 text-xs whitespace-nowrap">${p.lastSeenAt ? formatBRT(p.lastSeenAt) : '—'}</td>
+        <td class="px-2 py-2 font-mono text-xs"${ipsTitle}>${escapeHtml(p.lastIp || '—')}${(p.ips || []).length > 1 ? ` <span class="text-gray-400">(+${p.ips.length - 1})</span>` : ''}</td>
+        <td class="px-2 py-2 font-mono text-xs">${serverLabel}</td>
+        <td class="px-2 py-2 text-xs">${escapeHtml(p.lastBotVersion || '—')}</td>
         <td class="px-2 py-2"><button onclick="unblockPlayerId('${escapeHtml(p.playerId)}')" class="text-xs text-red-600 hover:underline">Desbloquear</button></td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
+  }
+
+  function renderBlockedAttempts(rows) {
+    const tbody = document.getElementById('blocked-attempts-table');
+    if (!tbody) return;
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="px-2 py-3 text-gray-500">Nenhuma tentativa de player bloqueado desde o último reinício.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map(ev => {
+      const serverLabel = ev.serverId ? `s${escapeHtml(ev.serverId)}${ev.country ? '-' + escapeHtml(ev.country) : ''}` : '—';
+      return `
+        <tr>
+          <td class="px-2 py-2 text-xs whitespace-nowrap">${formatBRT(ev.ts)}</td>
+          <td class="px-2 py-2 font-mono text-xs">${escapeHtml(ev.playerId || '—')}</td>
+          <td class="px-2 py-2 text-xs">${escapeHtml(ev.charName || '—')}</td>
+          <td class="px-2 py-2 font-mono text-xs">${serverLabel}</td>
+          <td class="px-2 py-2 font-mono text-xs">${escapeHtml(ev.ip || '—')}</td>
+          <td class="px-2 py-2 text-xs">${escapeHtml(ev.botVersion || '—')}</td>
+          <td class="px-2 py-2"><code class="text-xs bg-gray-100 px-1 rounded">${escapeHtml(ev.source)}</code></td>
+        </tr>
+      `;
+    }).join('');
   }
 
   function renderAbuseSuspicious(rows) {

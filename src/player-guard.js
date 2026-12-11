@@ -4,8 +4,10 @@
  */
 const mongoose = require('mongoose');
 const { sendAbuseAlertEmail } = require('./abuse-alert-email');
+const { recordBlockedAttempt } = require('./bot-monitor');
 
 const GLD_GUARD_MARK = 7;
+const MAX_BLOCKED_IPS = 50;
 
 const blockedPlayerSchema = new mongoose.Schema({
     playerId: { type: String, required: true, unique: true, index: true },
@@ -13,6 +15,16 @@ const blockedPlayerSchema = new mongoose.Schema({
     blockedAt: { type: Date, default: Date.now },
     blockedBy: { type: String, default: 'admin' },
     meta: { type: Object, default: {} },
+    /** Tentativas depois do bloqueio (fica aqui, não nos logs gerais nem em AbuseEvent). */
+    hits: { type: Number, default: 0 },
+    lastSeenAt: { type: Date, default: null },
+    lastSource: { type: String, default: null },
+    lastIp: { type: String, default: null },
+    lastServerId: { type: String, default: null },
+    lastCountry: { type: String, default: null },
+    lastCharName: { type: String, default: null },
+    lastBotVersion: { type: String, default: null },
+    ips: { type: [String], default: [] },
 });
 
 const abuseEventSchema = new mongoose.Schema({
@@ -231,6 +243,30 @@ async function maybeSendSuspiciousAlert(playerId, source, reason, ctx) {
     }
 }
 
+async function trackBlockedHit(playerId, source, ctx) {
+    try {
+        const set = {
+            lastSeenAt: new Date(),
+            lastSource: source || null,
+            lastIp: ctx.ip || null,
+            lastBotVersion: ctx.botVersion || null,
+        };
+        if (ctx.serverId) set.lastServerId = ctx.serverId;
+        if (ctx.country) set.lastCountry = ctx.country;
+        if (ctx.charName) set.lastCharName = ctx.charName;
+        const update = { $inc: { hits: 1 }, $set: set };
+        if (ctx.ip) {
+            await BlockedPlayer.updateOne(
+                { playerId: String(playerId), [`ips.${MAX_BLOCKED_IPS - 1}`]: { $exists: false } },
+                { $addToSet: { ips: ctx.ip } }
+            );
+        }
+        await BlockedPlayer.updateOne({ playerId: String(playerId) }, update);
+    } catch (e) {
+        console.error('[player-guard] trackBlockedHit:', e.message);
+    }
+}
+
 /**
  * Retorna true se a requisição foi encerrada (bloqueio manual / flood desconhecido).
  */
@@ -239,14 +275,8 @@ async function guardPrecheck(req, res, playerId, source, recordFail, License) {
     const ctx = buildClientContext(req);
 
     if (await isPlayerBlocked(playerId)) {
-        if (recordFail) recordFail(source, playerId, 'blocked', ctx);
-        await logAbuseEvent({
-            ...ctx,
-            playerId,
-            source,
-            reason: 'blocked',
-            suspicious: true,
-        });
+        recordBlockedAttempt(source, playerId, ctx);
+        await trackBlockedHit(playerId, source, ctx);
         if (source === 'rs') {
             res.json(withGuardDenyMinimal());
         } else {
@@ -329,7 +359,8 @@ async function unblockPlayer(playerId) {
 
 async function getAbuseSummary(hours = 24) {
     const since = new Date(Date.now() - hours * 60 * 60 * 1000);
-    const events = await AbuseEvent.find({ ts: { $gte: since } })
+    // Bloqueados têm controle próprio (BlockedPlayer.hits); antes do ajuste eles também eram gravados aqui.
+    const events = await AbuseEvent.find({ ts: { $gte: since }, reason: { $ne: 'blocked' } })
         .sort({ ts: -1 })
         .limit(500)
         .lean();

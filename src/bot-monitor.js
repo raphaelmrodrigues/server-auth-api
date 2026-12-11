@@ -7,8 +7,12 @@ const ONLINE_TTL_MS = Number(process.env.BOT_ONLINE_TTL_MS) || 10 * 60 * 1000;
 const MAX_EVENTS = 400;
 const STATS_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+const MAX_BLOCKED_EVENTS = 200;
+
 const onlinePlayers = new Map();
 const events = [];
+/** Tentativas de players bloqueados: lista própria, fora de `events` e da contagem de falhas. */
+const blockedEvents = [];
 const heartbeatTimestamps = [];
 const stats = {
     windowStart: Date.now(),
@@ -120,6 +124,22 @@ function recordSessionFail(source, playerId, reason, meta = {}) {
     pushEvent('failure', playerId, reason, source, meta);
 }
 
+function recordBlockedAttempt(source, playerId, meta = {}) {
+    blockedEvents.unshift({
+        ts: new Date().toISOString(),
+        playerId: playerId ? String(playerId) : null,
+        source: source || 'unknown',
+        ...sanitizeMeta(meta),
+    });
+    if (blockedEvents.length > MAX_BLOCKED_EVENTS) {
+        blockedEvents.length = MAX_BLOCKED_EVENTS;
+    }
+}
+
+function getBlockedEvents() {
+    return blockedEvents.slice();
+}
+
 function getDashboard() {
     pruneOnline();
     pruneHeartbeats();
@@ -162,6 +182,10 @@ function getDashboard() {
         (ts) => now - ts < 60 * 60 * 1000
     ).length;
 
+    const blockedAttemptsLastHour = blockedEvents.filter(
+        (e) => now - new Date(e.ts).getTime() < 60 * 60 * 1000
+    ).length;
+
     return {
         onlineCount: online.length,
         onlinePlayers: online,
@@ -170,6 +194,7 @@ function getDashboard() {
         failuresLastHour,
         successesLastHour,
         heartbeatsLastHour,
+        blockedAttemptsLastHour,
         versionCounts,
         distinctVersionCount: Object.keys(versionCounts).length,
         heartbeatTtlMinutes: Math.round(ONLINE_TTL_MS / 60000),
@@ -180,5 +205,7 @@ function getDashboard() {
 module.exports = {
     recordSessionOk,
     recordSessionFail,
+    recordBlockedAttempt,
+    getBlockedEvents,
     getDashboard,
 };
